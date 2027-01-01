@@ -29,9 +29,13 @@ Source0:        freecad-sources.tar.gz
 
 # Maintainers:  keep this list of plugins up to date
 # List plugins in %%{_libdir}/%%{name}/lib, less '.so' and 'Gui.so', here
-%global plugins AssemblyApp AssemblyGui CAMSimulator DraftUtils Fem FreeCAD Import Inspection MatGui Materials Measure Mesh MeshPart Part PartDesignGui Path PathApp PathSimulator Points QtUnitGui ReverseEngineering Robot Sketcher Spreadsheet Start Surface TechDraw Web _PartDesign area flatmesh libDriver libDriverDAT libDriverSTL libDriverUNV libE57Format libMEFISTO2 libSMDS libSMESH libSMESHDS libStdMeshers libarea-native tsp_solver
+%global plugins AssemblyApp AssemblyGui CAMSimulator DraftUtils Fem FreeCAD Import Inspection MatGui Materials Measure Mesh MeshPart Part PartDesignGui Path PathApp PathSimulator Points QtUnitGui ReverseEngineering Robot Sketcher Spreadsheet Start Surface TechDraw Web _PartDesign area flatmesh libDriver libDriverDAT libDriverSTL libDriverUNV libE57Format libMEFISTO2 libSMDS libSMESH libSMESHDS libStdMeshers libarea-native surface_generator tsp_solver
 
 %global exported_libs libOndselSolver
+
+# Bundled third-party libraries installed in %%{_libdir}/%%{name}/lib. They are
+# private: never advertise them, or they would satisfy dependencies on the system copies.
+%global bundled_libs libCoin libClipper2Z
 
 
 # See FreeCAD-main/src/3rdParty/salomesmesh/CMakeLists.txt to find this out.
@@ -40,6 +44,11 @@ Source0:        freecad-sources.tar.gz
 %global bundled_pycxx_version 7.1.9
 # See /src/3rdParty/OndselSolver/CMakeLists.txt to find this out.
 %global bundled_ondsel_solver_version 1.0.1
+# See /src/3rdParty/coin/CMakeLists.txt and /src/3rdParty/pivy/pivy/pivy_meta.py
+%global bundled_coin_version 4.0.10
+%global bundled_pivy_version 0.6.11
+# See /src/3rdParty/Clipper2
+%global bundled_clipper2_version 2.0.1
 
 # Utilities
 BuildRequires:  cmake gcc-c++ gettext doxygen swig graphviz gcc-gfortran desktop-file-utils tbb-devel ninja-build strace
@@ -51,7 +60,7 @@ BuildRequires: gtest-devel gmock-devel
 %endif
 
 # Development Libraries
-BuildRequires:boost-devel Coin4-devel eigen3-devel freeimage-devel libglvnd-devel libicu-devel libspnav-devel libXmu-devel med-devel mesa-libEGL-devel mesa-libGLU-devel netgen-mesher-devel netgen-mesher-devel-private opencascade-devel openmpi-devel python3 python3-devel python3-lark python3-matplotlib python3-pivy python3-pybind11 python3-pyside6-devel python3-shiboken6-devel pyside6-tools qt6-qttools-static qt6-qtsvg-devel vtk-devel xerces-c-devel yaml-cpp-devel
+BuildRequires:boost-devel eigen3-devel expat-devel fontconfig-devel freeimage-devel freetype-devel libglvnd-devel libicu-devel libspnav-devel libXmu-devel med-devel mesa-libEGL-devel mesa-libGLU-devel netgen-mesher-devel netgen-mesher-devel-private opencascade-devel openmpi-devel python3 python3-devel python3-lark python3-matplotlib python3-pybind11 python3-pyside6-devel python3-shiboken6-devel pyside6-tools qt6-qttools-static qt6-qtsvg-devel vtk-devel xerces-c-devel yaml-cpp-devel
 #pcl-devel
 %if %{without bundled_smesh}
 BuildRequires:  smesh-devel
@@ -73,7 +82,7 @@ Requires:       %{name}-data = %{epoch}:%{version}-%{release}
 # Obsolete old doc package since it's required for functionality.
 Obsoletes:      %{name}-doc < 0.22-1
 
-Requires:       hicolor-icon-theme python3-matplotlib python3-pivy python3-collada python3-pyside6 qt6-assistant python3-typing-extensions python3-defusedxml python3-ply
+Requires:       hicolor-icon-theme python3-matplotlib python3-collada python3-pyside6 qt6-assistant python3-typing-extensions python3-defusedxml python3-ply
 
 %if %{with bundled_smesh}
 Provides:       bundled(smesh) = %{bundled_smesh_version}
@@ -82,6 +91,9 @@ Provides:       bundled(smesh) = %{bundled_smesh_version}
 Provides:       bundled(python-pycxx) = %{bundled_pycxx_version}
 %endif
 Provides:       bundled(libondselsolver) = %{bundled_ondsel_solver_version}
+Provides:       bundled(Coin4) = %{bundled_coin_version}
+Provides:       bundled(python-pivy) = %{bundled_pivy_version}
+Provides:       bundled(clipper2) = %{bundled_clipper2_version}
 
 Recommends:     python3-pysolar IfcOpenShell-python3
 
@@ -92,10 +104,11 @@ Recommends:     python3-pysolar IfcOpenShell-python3
 %global plugin_exclude %( for i in %{plugins}; do  echo -n "\|$i\(Gui\)\?"; done )
 # prevent declaring Requires for internal FreeCAD libraries
 %global lib_exclude %( for i in %{exported_libs}; do echo -n "\|$i"; done )
+%global bundled_exclude %( for i in %{bundled_libs}; do echo -n "|$i"; done )
 %global __requires_exclude_from ^%{_libdir}/%{name}/(lib|Mod)/.*
 %global __provides_exclude_from ^%{_libdir}/%{name}/Mod/.*
-%global __provides_exclude ^(libFreeCAD.*%{plugin_exclude})\.so.*
-%global __requires_exclude ^(libFreeCAD.*%{plugin_exclude}%{lib_exclude})\.so.*
+%global __provides_exclude ^(libFreeCAD.*%{plugin_exclude}%{bundled_exclude})\.so.*
+%global __requires_exclude ^(libFreeCAD.*%{plugin_exclude}%{lib_exclude}%{bundled_exclude})\.so.*
 
 
 
@@ -138,7 +151,9 @@ Development file for OndselSolver
 
 %build
      # Deal with cmake projects that tend to link excessively.
-    LDFLAGS='-Wl,--as-needed -Wl,--no-undefined'; export LDFLAGS
+    # Do not add --no-undefined: the bundled pivy extension module correctly leaves
+    # libpython symbols unresolved (they come from the interpreter at load time).
+    LDFLAGS='-Wl,--as-needed'; export LDFLAGS
 
 #         -DCMAKE_INSTALL_DATADIR=%{_datadir}/%{name} \
 #         -DCMAKE_INSTALL_DATAROOTDIR=%{_datadir} \
@@ -148,7 +163,7 @@ Development file for OndselSolver
         -DCMAKE_INSTALL_DOCDIR=%{_docdir}/%{name} \
         -DCMAKE_INSTALL_INCLUDEDIR=%{_includedir} \
         -DRESOURCEDIR=%{_datadir}/%{name} \
-        -DFREECAD_USE_EXTERNAL_PIVY=TRUE \
+        -DFREECAD_USE_EXTERNAL_COIN_PIVY=FALSE \
         -DFREECAD_USE_PCL:BOOL=OFF \
         -DOpenGL_GL_PREFERENCE=GLVND \
         -DUSE_OCC=TRUE \
@@ -183,6 +198,7 @@ Development file for OndselSolver
 
     # Remove header from external library that's erroneously installed
     rm -rf %{buildroot}%{_libdir}/%{name}/include/E57Format
+    rm -rf %{buildroot}%{_includedir}/clipper2
     rm -rf %{buildroot}%{_includedir}/gmock
     rm -rf %{buildroot}%{_includedir}/gtest
 
@@ -223,7 +239,7 @@ Development file for OndselSolver
     %define plugin_regexp /^\\\(libFreeCAD.*%(for i in %{plugins};       do echo -n "\\\|$i"; done)\\\)\\\(\\\|Gui\\\)\\.so/d
     %define exported_libs_regexp      /^\\\(%(for i in %{exported_libs}; do echo -n "\\\|$i"; done)\\\)\\.so/d
 
-    new_plugins=`ls %{buildroot}%{_libdir}/%{name}/%{_lib} | sed -e  '%{plugin_regexp}' -e '%exported_libs_regexp'`
+    new_plugins=`ls %{buildroot}%{_libdir}/%{name}/%{_lib} | grep -vE '^(%(echo %{bundled_libs} | tr ' ' '|'))\.so' | sed -e  '%{plugin_regexp}' -e '%exported_libs_regexp'`
     if [ -n "$new_plugins" ]; then
         echo -e "\n\n\n**** ERROR:\n" \
             "\nPlugins not caught by regexps:" \
