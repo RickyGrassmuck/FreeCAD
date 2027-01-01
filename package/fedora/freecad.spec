@@ -82,7 +82,7 @@ Requires:       %{name}-data = %{epoch}:%{version}-%{release}
 # Obsolete old doc package since it's required for functionality.
 Obsoletes:      %{name}-doc < 0.22-1
 
-Requires:       hicolor-icon-theme python3-matplotlib python3-collada python3-pyside6 qt6-assistant python3-typing-extensions python3-defusedxml python3-ply
+Requires:       hicolor-icon-theme python3-matplotlib python3-collada python3-pyside6 python3-pyyaml qt6-assistant python3-typing-extensions python3-defusedxml python3-ply
 
 %if %{with bundled_smesh}
 Provides:       bundled(smesh) = %{bundled_smesh_version}
